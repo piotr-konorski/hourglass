@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="pl" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Klepsydra nocy</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d2654'/%3E%3Cpath d='M9 6h14c0 6-5 8-5 10s5 4 5 10H9c0-6 5-8 5-10S9 12 9 6z' fill='%23ee6a4d'/%3E%3C/svg%3E">
+  <script>
+    // Apply saved (or system) theme and language before first paint.
+    (function () {
+      var root = document.documentElement;
+      try {
+        var t = localStorage.getItem('hg-theme');
+        var l = localStorage.getItem('hg-lang');
+      } catch (e) {}
+      if (t !== 'light' && t !== 'dark') {
+        t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      if (l !== 'pl' && l !== 'en') {
+        l = (navigator.language || 'en').toLowerCase().indexOf('pl') === 0 ? 'pl' : 'en';
+      }
+      root.setAttribute('data-theme', t);
+      root.setAttribute('lang', l);
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" class="logo-bg"/>
+        <path d="M9 6h14c0 6-5 8-5 10s5 4 5 10H9c0-6 5-8 5-10S9 12 9 6z" class="logo-glass"/>
+      </svg>
+      <div>
+        <h1 data-i18n="title">Klepsydra nocy</h1>
+        <p class="subtitle" data-i18n="subtitle"></p>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="seg" id="langSwitch" role="group">
+        <span class="seg-thumb" aria-hidden="true"></span>
+        <button type="button" data-lang="pl">PL</button>
+        <button type="button" data-lang="en">EN</button>
+      </div>
+      <button class="icon-btn" id="themeToggle" type="button">
+        <svg class="ico-sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.2"/>
+          <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>
+        </svg>
+        <svg class="ico-moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="side">
+      <section class="card map-card">
+        <div class="map-clock" id="mapClock"></div>
+        <div class="map" id="map" tabindex="0" role="application">
+          <svg id="mapSvg" viewBox="0 0 360 180" preserveAspectRatio="none"></svg>
+        </div>
+        <ul class="map-legend" id="mapLegend"></ul>
+        <p class="hint">
+          <span class="hint-full" data-i18n="mapHint"></span>
+          <span class="hint-short" data-i18n="mapHintShort"></span>
+        </p>
+      </section>
+
+      <!-- On small screens these two cards fold into one-line rows (see .fold in style.css). -->
+      <section class="card fold" data-open="false">
+        <h2 class="fold-head">
+          <button type="button" class="fold-btn" aria-controls="placesBody">
+            <span class="fold-title" data-i18n="places"></span>
+            <span class="fold-value" id="placesValue"></span>
+            <svg class="fold-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </h2>
+        <div class="fold-body" id="placesBody">
+          <div class="fold-inner">
+            <div class="fold-content">
+              <div class="chips" id="places"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card fold info" data-open="false">
+        <h2 class="fold-head">
+          <button type="button" class="fold-btn" aria-controls="infoBody">
+            <span class="fold-title" data-i18n="selected"></span>
+            <span class="fold-value" id="infoValue"></span>
+            <svg class="fold-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </h2>
+        <div class="fold-body" id="infoBody">
+          <div class="fold-inner">
+            <div class="fold-content">
+              <div class="info-head">
+                <div class="info-place">
+                  <div class="place-name" id="placeName"></div>
+                  <div class="coords" id="coords"></div>
+                </div>
+                <button class="btn" id="copyLink" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>
+                  <span id="copyLabel" data-i18n="copyLink"></span>
+                </button>
+              </div>
+              <dl class="facts" id="facts"></dl>
+            </div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="card chart-card">
+      <div class="chart-head">
+        <h2 class="chart-title" id="chartTitle"></h2>
+        <span class="chart-sub" id="chartSub"></span>
+      </div>
+      <div class="layers" id="layers" role="group" aria-labelledby="layersLabel">
+        <span class="layers-label" id="layersLabel" data-i18n="layers"></span>
+        <button type="button" class="switch" role="switch" aria-checked="false" data-layer="moon">
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span data-i18n="layerMoon"></span>
+        </button>
+        <button type="button" class="switch" role="switch" aria-checked="false" data-layer="planets">
+          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          <span data-i18n="layerPlanets"></span>
+        </button>
+        <div class="planet-picks" id="planetPicks" hidden>
+          <label class="pick"><input type="checkbox" data-planet="mercury" checked><span class="pick-sym" style="color:var(--pl-mercury)">&#x263F;&#xFE0E;</span><span data-i18n="mercury"></span></label>
+          <label class="pick"><input type="checkbox" data-planet="venus" checked><span class="pick-sym" style="color:var(--pl-venus)">&#x2640;&#xFE0E;</span><span data-i18n="venus"></span></label>
+          <label class="pick"><input type="checkbox" data-planet="mars" checked><span class="pick-sym" style="color:var(--pl-mars)">&#x2642;&#xFE0E;</span><span data-i18n="mars"></span></label>
+          <label class="pick"><input type="checkbox" data-planet="jupiter" checked><span class="pick-sym" style="color:var(--pl-jupiter)">&#x2643;&#xFE0E;</span><span data-i18n="jupiter"></span></label>
+          <label class="pick"><input type="checkbox" data-planet="saturn" checked><span class="pick-sym" style="color:var(--pl-saturn)">&#x2644;&#xFE0E;</span><span data-i18n="saturn"></span></label>
+        </div>
+      </div>
+      <div class="chart" id="chart">
+        <svg id="chartSvg" role="img"></svg>
+        <div class="tooltip" id="tooltip" hidden></div>
+      </div>
+      <ul class="legend" id="legend"></ul>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span data-i18n="footer"></span>
+    <span class="copyright">© Piotr Konorski</span>
+  </footer>
+
+  <script src="data/world.js"></script>
+  <script src="data/tz.js"></script>
+  <script src="solarsystem.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
