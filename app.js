@@ -29,6 +29,7 @@
       customPoint: 'Punkt na mapie',
       copyLink: 'Kopiuj link',
       copied: 'Skopiowano',
+      saveChart: 'Zapisz wykres jako PNG',
       timeZone: 'Strefa czasowa',
       nauticalZone: 'strefa nautyczna',
       chartTime: 'Czas na wykresie',
@@ -124,6 +125,7 @@
       customPoint: 'Point on the map',
       copyLink: 'Copy link',
       copied: 'Copied',
+      saveChart: 'Save chart as PNG',
       timeZone: 'Time zone',
       nauticalZone: 'nautical zone',
       chartTime: 'Chart local time',
@@ -294,6 +296,7 @@
     legend: $('legend'),
     layers: $('layers'),
     planetPicks: $('planetPicks'),
+    saveChart: $('saveChart'),
   };
 
   const t = () => I18N[state.lang];
@@ -750,8 +753,9 @@
     els.layers.querySelector(`[data-layer="${name}"]`)
       .setAttribute('aria-checked', state.layers[name] ? 'true' : 'false');
     if (name === 'planets') els.planetPicks.hidden = !state.layers.planets;
-    if (!state.layersStale) computeLayers();
-    else if (!state.layers[name]) state.layerData[name] = null;
+    // Always (re)compute: a map drag with all layers off leaves `layersStale`
+    // set (scheduleLayers has nothing to do), so deferring here would never draw.
+    computeLayers();
     updateLegend();
     renderChart();
   }
@@ -1638,6 +1642,8 @@
       b.setAttribute('aria-pressed', b.dataset.lang === state.lang ? 'true' : 'false');
     });
     els.map.setAttribute('aria-label', tr.mapLabel);
+    els.saveChart.setAttribute('aria-label', tr.saveChart);
+    els.saveChart.title = tr.saveChart;
     els.mapSvg.querySelectorAll('.lat-label').forEach((el) => { el.textContent = tr[el.dataset.key]; });
     updateThemeButton();
     renderSkyText();
@@ -1750,6 +1756,272 @@
   }
 
   /* ============================================================
+     Save chart as PNG
+     ============================================================ */
+
+  const PNG_MIN_WIDTH = 1600;
+  const PNG_PAD = 18;
+  // Presentation properties copied from computed styles, so the exported SVG
+  // needs neither style.css nor the CSS variables of the current theme.
+  const EXPORT_PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-opacity', 'stroke-width',
+    'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap', 'opacity', 'paint-order',
+    'shape-rendering', 'font-family', 'font-size', 'font-weight', 'font-variant-numeric',
+    'letter-spacing'];
+
+  /** Standalone SVG of the chart as currently shown (without the hover line), `k` times larger. */
+  function chartSvgMarkup(k) {
+    const src = els.chartSvg;
+    const clone = src.cloneNode(true);
+    const from = src.querySelectorAll('*');
+    const to = clone.querySelectorAll('*');
+    from.forEach((el, i) => {
+      const cs = getComputedStyle(el);
+      const style = [];
+      for (const prop of EXPORT_PROPS) {
+        const v = cs.getPropertyValue(prop);
+        if (v) style.push(`${prop}:${v}`);
+      }
+      to[i].setAttribute('style', style.join(';'));
+    });
+    const hover = clone.querySelector('#hoverLayer');
+    if (hover) hover.innerHTML = '';
+    // The PNG carries no current date, so the "today" marker is left out.
+    clone.querySelectorAll('title, .today-line, .today-pill').forEach((el) => el.remove());
+    clone.removeAttribute('id');
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', state.geom.W * k);
+    clone.setAttribute('height', state.geom.H * k);
+    return new XMLSerializer().serializeToString(clone);
+  }
+
+  function loadImage(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Chart image failed to load'));
+      img.src = url;
+    });
+  }
+
+  const cssFont = (cs) => `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+
+  /** Corner radius in px from a computed border-radius (px or %). */
+  function cssRadius(value, w, h) {
+    const v = parseFloat(value) || 0;
+    return value.trim().endsWith('%') ? Math.min(w, h) * v / 100 : v;
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (w <= 0 || h <= 0) return;
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2)));
+    else ctx.rect(x, y, w, h);
+  }
+
+  /** Draw a legend swatch (.sw) from its computed style: a line, a box, a gradient box or a dot. */
+  function drawSwatch(ctx, el, x, y, w, h) {
+    const cs = getComputedStyle(el);
+    const bw = parseFloat(cs.borderTopWidth) || 0;
+    if (bw > 0 && !parseFloat(cs.borderBottomWidth)) {
+      // Only a top border (on a zero-height element): a solid, dashed or dotted line.
+      ctx.save();
+      ctx.strokeStyle = cs.borderTopColor;
+      ctx.lineWidth = bw;
+      if (cs.borderTopStyle === 'dashed') ctx.setLineDash([bw * 2.5, bw * 1.75]);
+      if (cs.borderTopStyle === 'dotted') { ctx.setLineDash([0.01, bw * 2]); ctx.lineCap = 'round'; }
+      ctx.beginPath();
+      ctx.moveTo(x, y + bw / 2);
+      ctx.lineTo(x + w, y + bw / 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    const r = cssRadius(cs.borderTopLeftRadius, w, h);
+    const stops = cs.backgroundImage.startsWith('linear-gradient')
+      ? [...cs.backgroundImage.matchAll(/(rgba?\([^)]*\))(?:\s+([\d.]+)%)?/g)] : [];
+    if (stops.length > 1) {
+      const grad = ctx.createLinearGradient(x, 0, x + w, 0);
+      stops.forEach((m, i) => grad.addColorStop(m[2] != null ? m[2] / 100 : i / (stops.length - 1), m[1]));
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = cs.backgroundColor;
+    }
+    roundRectPath(ctx, x, y, w, h, r);
+    ctx.fill();
+    if (bw > 0) {
+      ctx.strokeStyle = cs.borderTopColor;
+      ctx.lineWidth = bw;
+      roundRectPath(ctx, x + bw / 2, y + bw / 2, w - bw, h - bw, r - bw / 2);
+      ctx.stroke();
+    }
+    // Ring drawn with box-shadow: 0 0 0 <spread> <color>.
+    const ring = cs.boxShadow.match(/(rgba?\([^)]*\)|#[0-9a-f]+)\s+0px\s+0px\s+0px\s+([\d.]+)px/i);
+    if (ring) {
+      const s = parseFloat(ring[2]);
+      ctx.strokeStyle = ring[1];
+      ctx.lineWidth = s;
+      roundRectPath(ctx, x - s / 2, y - s / 2, w + s, h + s, r + s / 2);
+      ctx.stroke();
+    }
+  }
+
+  /** Legend below the chart, drawn at its on-screen layout. `ox`, `oy`: position of the chart's top-left corner. */
+  function drawLegend(ctx, ox, oy, k) {
+    const chartRect = els.chartSvg.getBoundingClientRect();
+    const box = els.legend.getBoundingClientRect();
+    const dx = ox - chartRect.left;
+    const dy = oy - chartRect.top;
+    const lcs = getComputedStyle(els.legend);
+    const sep = parseFloat(lcs.borderTopWidth) || 0;
+    if (sep) {
+      ctx.fillStyle = lcs.borderTopColor;
+      ctx.fillRect(box.left + dx, box.top + dy, box.width, sep);
+    }
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    els.legend.querySelectorAll('li').forEach((li) => {
+      if (li.hidden) return;
+      for (const node of li.childNodes) {
+        if (node.nodeType === 3) {
+          if (!node.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rr = range.getBoundingClientRect();
+          const cs = getComputedStyle(li);
+          ctx.font = cssFont(cs);
+          ctx.fillStyle = cs.color;
+          ctx.fillText(node.textContent.trim(), rr.left + dx, rr.top + rr.height / 2 + dy);
+        } else if (node.classList.contains('sw')) {
+          const rr = node.getBoundingClientRect();
+          drawSwatch(ctx, node, rr.left + dx, rr.top + dy, rr.width, rr.height);
+        } else if (node.classList.contains('lg-sym')) {
+          const rr = node.getBoundingClientRect();
+          const cs = getComputedStyle(node);
+          ctx.save();
+          ctx.font = cssFont(cs);
+          ctx.fillStyle = cs.color;
+          const sh = cs.textShadow.match(/(rgba?\([^)]*\))\s+0px\s+0px\s+([\d.]+)px/);
+          if (sh) { ctx.shadowColor = sh[1]; ctx.shadowBlur = parseFloat(sh[2]) * k; }
+          ctx.fillText(node.textContent, rr.left + dx, rr.top + rr.height / 2 + dy);
+          ctx.restore();
+        }
+      }
+    });
+  }
+
+  /** Chart PNG: header (title, place, axis note), the chart as shown and its legend. */
+  async function renderChartPng() {
+    const g = state.geom;
+    const data = state.data;
+    const tr = t();
+    const P = PNG_PAD;
+    const W = g.W + 2 * P;
+    const k = Math.max(2, PNG_MIN_WIDTH / W);
+    const headH = 64;
+    const img = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(chartSvgMarkup(k)));
+
+    // Hide the "Today" legend entry while the legend is measured and drawn, so the
+    // remaining entries close up. Everything up to the restore runs synchronously,
+    // so the page never paints the change.
+    const todayItem = els.legend.querySelector('.sw-today')?.closest('li');
+    const todayHidden = todayItem ? todayItem.hidden : true;
+    if (todayItem) todayItem.hidden = true;
+    try {
+      return drawChartPng(img, { g, data, tr, P, W, k, headH });
+    } finally {
+      if (todayItem) todayItem.hidden = todayHidden;
+    }
+  }
+
+  /** Compose the chart PNG on a canvas (synchronous part of renderChartPng). */
+  function drawChartPng(img, { g, data, tr, P, W, k, headH }) {
+    const chartRect = els.chartSvg.getBoundingClientRect();
+    const legendH = els.legend.getBoundingClientRect().bottom - chartRect.bottom;
+    const H = P + headH + g.H + legendH + P;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(W * k);
+    canvas.height = Math.round(H * k);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(k, k);
+    const css = getComputedStyle(root);
+    const color = (name) => css.getPropertyValue(name).trim();
+    const font = getComputedStyle(document.body).fontFamily;
+    ctx.fillStyle = color('--surface');
+    ctx.fillRect(0, 0, W, H);
+
+    // Header: title; place name, coordinates and zone; note about the time axes.
+    const x0 = P + 4;
+    const maxW = W - 2 * x0;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.font = `650 18px ${font}`;
+    ctx.fillStyle = color('--text');
+    ctx.fillText(tr.chartTitle(state.year), x0, P + 17);
+
+    const name = activePlace() ? currentPlaceName() : '';
+    const coords = `${fmtCoord(data.lat, 'N', 'S')}, ${fmtCoord(data.lon, 'E', 'W')}`;
+    const zone = data.tz.startsWith('Etc/') ? tr.nauticalZone : data.tz.replace(/_/g, ' ');
+    let x = x0;
+    const y2 = P + 39;
+    ctx.font = `600 13.5px ${font}`;
+    const nameW = name ? ctx.measureText(name + '  ').width : 0;
+    ctx.font = `450 13.5px ${font}`;
+    let rest = `${coords} · ${zone}`;
+    if (nameW + ctx.measureText(rest).width > maxW) rest = coords;
+    if (name) {
+      ctx.font = `600 13.5px ${font}`;
+      ctx.fillStyle = color('--text');
+      ctx.fillText(name, x, y2);
+      x += nameW;
+    }
+    ctx.font = `450 13.5px ${font}`;
+    ctx.fillStyle = color('--muted');
+    ctx.fillText(rest, x, y2);
+
+    ctx.font = `450 12px ${font}`;
+    let sub = els.chartSub.textContent.replace(/\s+/g, ' ').trim();
+    if (ctx.measureText(sub).width > maxW) sub = els.chartSub.innerText.replace(/\s+/g, ' ').trim();
+    ctx.fillText(sub, x0, P + 58);
+
+    // Chart, then the legend in its on-screen layout.
+    const cy = P + headH;
+    ctx.drawImage(img, P, cy, g.W, g.H);
+    drawLegend(ctx, P, cy, k);
+
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG encoding failed'))), 'image/png');
+    });
+  }
+
+  let saveTimer = 0;
+
+  async function saveChartPng() {
+    const btn = els.saveChart;
+    if (btn.disabled || !state.geom || !state.data) return;
+    btn.disabled = true;
+    try {
+      const blob = await renderChartPng();
+      const c = (v, pos, neg) => `${Math.abs(v).toFixed(2)}${v >= 0 ? pos : neg}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hourglass-chart-${state.year}-${c(state.lat, 'N', 'S')}-${c(state.lon, 'E', 'W')}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      btn.classList.add('saved');
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => btn.classList.remove('saved'), 1400);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /* ============================================================
      Init
      ============================================================ */
 
@@ -1791,6 +2063,7 @@
     });
 
     els.copyLink.addEventListener('click', copyLink);
+    els.saveChart.addEventListener('click', saveChartPng);
     bindMap();
     bindFolds();
     els.layers.addEventListener('click', (e) => {

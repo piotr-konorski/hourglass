@@ -517,8 +517,43 @@ h1 {
 .chart-title { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
 .chart-sub { font-size: 12px; color: var(--muted); }
 
-/* Layer switches */
+/* Layer switches + save button */
+.chart-tools {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.save-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin: 3px 4px 0 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color .2s var(--ease), border-color .2s var(--ease);
+}
+.save-btn:hover,
+.save-btn:focus-visible { color: var(--text); border-color: var(--accent); }
+.save-btn.saved { color: var(--accent); border-color: var(--accent); }
+.save-btn:disabled { cursor: progress; opacity: .6; }
+.save-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .layers {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
